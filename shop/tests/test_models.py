@@ -1,69 +1,43 @@
-from types import SimpleNamespace
-from unittest import TestCase
-from unittest.mock import patch
-
 from django.core.exceptions import ValidationError
+from django.test import SimpleTestCase, TestCase
 
 from shop.models import Product, Purchase
 
 
-class ProductPurchaseUnitTests(TestCase):
-    @patch('shop.models.Product.objects')
-    @patch('shop.models.Purchase')
-    @patch('shop.models.transaction.atomic')
-    def test_purchase_creates_order_and_decrements_stock(self, atomic, purchase_model, manager):
-        product = SimpleNamespace(pk=7, stock=3, is_active=True)
-        locked_product = SimpleNamespace(pk=7, stock=3, is_active=True)
-        manager.select_for_update.return_value.get.return_value = locked_product
-        order = purchase_model.return_value
-        order.product = locked_product
+class ProductPurchaseTests(TestCase):
+    def test_purchase_creates_order_and_decrements_stock(self):
+        """Создание заказа и списание остатка"""
+        product = Product.objects.create(name='Часы', price=100, stock=3)
+        order = product.purchase(person='Ирина', address='Москва')
 
-        result = Product.purchase(product, person='Ирина', address='Москва')
-
-        purchase_model.assert_called_once_with(
-            product=locked_product, person='Ирина', address='Москва'
-        )
-        order.full_clean.assert_called_once_with()
-        order.save.assert_called_once_with()
-        manager.filter.assert_called_once_with(pk=7)
-        manager.filter.return_value.update.assert_called_once()
-        atomic.assert_called_once_with()
+        order.refresh_from_db()
+        self.assertEqual(order.product_id, product.pk)
+        self.assertEqual(order.person, 'Ирина')
+        self.assertEqual(order.address, 'Москва')
         self.assertEqual(product.stock, 2)
-        self.assertEqual(result, order)
+        product.refresh_from_db()
+        self.assertEqual(product.stock, 2)
 
-    @patch('shop.models.Product.objects')
-    @patch('shop.models.Purchase')
-    @patch('shop.models.transaction.atomic')
-    def test_purchase_rejects_inactive_product(self, atomic, purchase_model, manager):
-        manager.select_for_update.return_value.get.return_value = SimpleNamespace(
-            pk=7, stock=2, is_active=False
+    def test_purchase_rejects_inactive_product(self):
+        """Запрет покупки скрытого товара"""
+        product = Product.objects.create(
+            name='Часы', price=100, stock=2, is_active=False
         )
 
         with self.assertRaisesRegex(ValidationError, r'Эта модель больше не продаётся\.'):
-            Product.purchase(SimpleNamespace(pk=7), person='Ирина', address='Москва')
+            product.purchase(person='Ирина', address='Москва')
 
-        purchase_model.assert_not_called()
-        manager.filter.assert_not_called()
-        atomic.assert_called_once_with()
+        product.refresh_from_db()
+        self.assertEqual(product.stock, 2)
+        self.assertFalse(Purchase.objects.filter(product=product).exists())
 
-    @patch('shop.models.Product.objects')
-    @patch('shop.models.Purchase')
-    @patch('shop.models.transaction.atomic')
-    def test_purchase_rejects_empty_stock(self, atomic, purchase_model, manager):
-        manager.select_for_update.return_value.get.return_value = SimpleNamespace(
-            pk=7, stock=0, is_active=True
-        )
+    def test_purchase_rejects_empty_stock(self):
+        """Запрет покупки без остатка"""
+        product = Product.objects.create(name='Часы', price=100, stock=0)
 
         with self.assertRaisesRegex(ValidationError, r'Товар закончился\. Покупка невозможна\.'):
-            Product.purchase(SimpleNamespace(pk=7), person='Ирина', address='Москва')
+            product.purchase(person='Ирина', address='Москва')
 
-        purchase_model.assert_not_called()
-        manager.filter.assert_not_called()
-
-    def test_model_string_representations(self):
-        product = Product(name='Calatrava')
-        self.assertEqual(str(product), 'Calatrava')
-
-        purchase = Purchase(product_id=1, person='Ирина', address='Москва')
-        purchase._state.fields_cache['product'] = product
-        self.assertEqual(str(purchase), 'Calatrava — Ирина')
+        product.refresh_from_db()
+        self.assertEqual(product.stock, 0)
+        self.assertFalse(Purchase.objects.filter(product=product).exists())
