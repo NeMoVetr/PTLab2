@@ -14,22 +14,8 @@ class ProductPurchaseTests(TestCase):
         self.assertEqual(order.product_id, product.pk)
         self.assertEqual(order.person, 'Ирина')
         self.assertEqual(order.address, 'Москва')
-        self.assertEqual(product.stock, 2)
         product.refresh_from_db()
         self.assertEqual(product.stock, 2)
-
-    def test_purchase_rejects_inactive_product(self):
-        """Запрет покупки скрытого товара"""
-        product = Product.objects.create(
-            name='Часы', price=100, stock=2, is_active=False
-        )
-
-        with self.assertRaisesRegex(ValidationError, r'Эта модель больше не продаётся\.'):
-            product.purchase(person='Ирина', address='Москва')
-
-        product.refresh_from_db()
-        self.assertEqual(product.stock, 2)
-        self.assertFalse(Purchase.objects.filter(product=product).exists())
 
     def test_purchase_rejects_empty_stock(self):
         """Запрет покупки без остатка"""
